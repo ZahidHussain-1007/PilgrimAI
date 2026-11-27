@@ -1,10 +1,11 @@
 """v14 — external-audit regression pack (79-finding review of e48f93b).
 
 Covers the verified blockers: D03 emergency schema adapters, D01 anchor
-consistency, D06 hard pure-veg, D07 price/AC constraints, D04 localized
-safety replies, D05 safety-before-session, C17 question numbers,
-C16 structured render, C08/C09 money parsing, R02 dress_code,
+consistency, D06 hard pure-veg, D07 price/AC constraints, C17 question
+numbers, C16 structured render, C08/C09 money parsing, R02 dress_code,
 R01 evidence currency.
+
+Note: the D04/D05 safety-gate tests were removed together with the gate.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from app.agents import accommodation, budget, travel
-from app.pipeline import safety, validator
+from app.pipeline import validator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -174,43 +175,6 @@ def test_price_and_ac_constraints_are_hard():
         kind="hotel",
     )
     assert [h["name"] for h in selected] == ["Sky Suites"]
-
-
-# --------------------------------------------------------------------- D04
-def test_hindi_and_telugu_emergency_detection_and_replies():
-    hindi = "मुझे सीने में दर्द हो रहा है, क्या करूं?"
-    assert safety.detect(hindi) is True
-    reply_hi = safety.response(hindi)
-    assert reply_hi["language"] == "hi"
-    assert "112" in reply_hi["reply"] and "108" in reply_hi["reply"]
-
-    telugu = "నాకు ఛాతీ నొప్పి వస్తోంది"
-    assert safety.detect(telugu) is True
-    reply_te = safety.response(telugu)
-    assert reply_te["language"] == "te"
-    assert "112" in reply_te["reply"]
-
-    reply_en = safety.response("I have chest pain")
-    assert reply_en["language"] == "en"
-
-
-# --------------------------------------------------------------------- D05
-def test_emergency_replies_without_touching_session(monkeypatch):
-    from app.api import chat
-
-    def _boom(_sid):
-        raise AssertionError("get_session must not run on emergency (D05)")
-
-    monkeypatch.setattr(chat, "get_session", _boom)
-    result = chat.chat(
-        SimpleNamespace(
-            message="मुझे सीने में दर्द हो रहा है",
-            session_id=None,
-            temple_id=None,
-        )
-    )
-    assert result["status"] == "EMERGENCY"
-    assert "112" in result["reply"]
 
 
 # --------------------------------------------------------------------- C17

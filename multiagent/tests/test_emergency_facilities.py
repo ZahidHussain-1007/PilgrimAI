@@ -1,30 +1,12 @@
-"""v11: emergency is split into LIFE-THREAT (direct safety reply) vs
-GEO-FACILITY needs (agents: verified emergency dataset + live OSM)."""
+"""Emergency facility ROUTING (not the safety gate).
+
+v11: emergency needs split into GEO-FACILITY needs, which are answered by
+the agents from the verified emergency dataset (data/emergency/T*.json)
+plus live OSM. The life-threat safety gate that used to sit in front of
+the pipeline has been removed, so this file now covers only the agent
+route and the ingest-lock message.
+"""
 from __future__ import annotations
-
-import importlib
-
-from app.pipeline import safety
-
-
-def test_safety_geo_exempt_routes_to_agents():
-    importlib.reload(safety)  # drop any cached policy compiled earlier
-
-    # geographic facility need -> NOT the safety gate (reaches brain/agents)
-    assert safety.detect("emergency hospital near birla mandir") is False
-    assert safety.detect("is there a hospital nearby?") is False
-
-    # bare emergency / life-threat -> safety gate always
-    assert safety.detect("emergency") is True
-    assert safety.detect("I am having chest pain") is True
-    assert safety.detect("ambulance needed now") is True
-    assert safety.detect("there is a fire emergency") is True
-    assert safety.detect("accident on the highway") is True
-
-    # reply comes from the policy file (no hardcoded strings in code)
-    payload = safety.response()
-    assert payload["status"] == "EMERGENCY"
-    assert "112" in payload["reply"]
 
 
 def test_emergency_sections_mapping():

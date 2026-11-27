@@ -14,10 +14,10 @@ Next.js Route Handlers (/api/chat, /api/trips, /api/itineraries,
    │                    ConversationService, FavouriteService, UserService)
    │       └── Supabase PostgreSQL (auth + data, RLS per user)
    └── AiService → MULTIAGENT_API_URL (FastAPI backend, port 8000)
-            safety → brain (LLM #1) → agents (Qdrant RAG / OSRM / data)
+            brain (LLM #1) → agents (Qdrant RAG / OSRM / data)
             → composer (LLM #2) → validator → reply + evidence
-            (Redis holds short-term chat sessions, TTL 24 h —
-             automatic file fallback when Redis is absent)
+            (chat sessions are file-backed, TTL 24 h; caches are in-process —
+             no Redis or other external cache server is contacted)
 ```
 
 Two runtimes are required: **Next.js (port 3000)** and the **multiagent backend (port 8000)**. If the backend is not running, every chat message returns `503 Multi-agent AI service is currently unavailable`.
@@ -26,8 +26,6 @@ Two runtimes are required: **Next.js (port 3000)** and the **multiagent backend 
 
 - **Node.js 22.12 or later** (vitest 5 requires it; `npm test` fails on older Node)
 - **Python 3.10 – 3.13** (backend)
-- **Redis** on `localhost:6379` (recommended — chat sessions + caches). Without
-  it the app still works: sessions fall back to `multiagent/.session_fallback.json`.
 - A **Supabase project** (Google OAuth + database)
 - A **Groq API key** (backend LLM calls)
 
@@ -72,13 +70,6 @@ pip install -r requirements.txt
 
 cp .env.example .env               # then set at least:
                                    #   GROQ_API_KEY_1=<your groq key>
-                                   #   REDIS_HOST=localhost / REDIS_PORT=6379
-```
-
-Start Redis (if not already running), e.g.:
-
-```sh
-redis-server                       # or: docker run -p 6379:6379 redis:7
 ```
 
 Start the backend:
@@ -139,8 +130,7 @@ python -m pytest tests -q           # backend tests (needs pip install -r requir
 | Chat: `503 Multi-agent AI service is currently unavailable` | Backend not running | Start uvicorn (step 3), check `:8000/health` |
 | `Failed to create conversation: relation "public.conversations" does not exist` | `supabase/schema.sql` not run | Run it once in the SQL Editor |
 | Login: “sign-in is not configured” | `.env` missing/empty Supabase values | Fill step 2 values, restart `npm run dev` |
-| `Failed to reach ...:6379` warnings in backend logs | Redis not running | Start Redis (step 3) |
 | `LLMUnavailable` / chat 503 with query-understanding message | `GROQ_API_KEY_1` missing/invalid | Set it in `multiagent/.env`, restart backend |
-| Chat works but no cross-turn history / no shared cache | Redis not running | App auto-falls back to `multiagent/.session_fallback.json` (per-machine). For full behavior: `docker run -d -p 6379:6379 redis:7` or WSL `redis-server`, then restart uvicorn. |
+| Chat works but no cross-turn history after a restart | Session file unwritable | Sessions persist to `multiagent/.session_fallback.json`; check the folder is writable. History is per-machine and per-process by design. |
 | `npm test` refuses to start / engine warnings | Node < 22.12 | Upgrade Node (`node -v`) |
 | Google login callback error | OAuth redirect URL mismatch | Set `https://<ref>.supabase.co/auth/v1/callback` in Google Cloud + Supabase |

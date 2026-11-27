@@ -5,7 +5,7 @@ import uuid
 import pytest
 
 from app.core.config import settings
-from app.services.session import redis_client
+from app.travel import cache as cache_mod
 from app.travel.cache import _cache_key, get_fact, set_fact, set_negative
 from app.travel.providers import route_chain, routing
 from app.travel.schemas import Coordinate
@@ -22,13 +22,6 @@ def _coordinates() -> tuple[Coordinate, Coordinate]:
         longitude=78.5 + (token / 1_000_000),
     )
     return origin, destination
-
-
-def _require_redis() -> None:
-    try:
-        redis_client.ping()
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"redis unavailable: {exc}")
 
 
 def test_provider_order_osrm_then_haversine(monkeypatch):
@@ -104,8 +97,9 @@ def test_haversine_math():
     assert distance.approximate is True
 
 
-def test_travel_cache_roundtrip_and_negative():
-    _require_redis()
+def test_travel_cache_roundtrip_and_negative(tmp_path, monkeypatch):
+    """Cache round-trips in process memory; no external server needed."""
+    monkeypatch.setattr(cache_mod, "_store", {})
 
     kind = "route"
     parts = ("test", str(uuid.uuid4().int % 10000))
@@ -120,21 +114,27 @@ def test_travel_cache_roundtrip_and_negative():
     # negative entries read as a miss
     assert get_fact(kind, *parts) is None
 
-    redis_client.delete(key)
+    cache_mod._store.pop(key, None)
 
 
-def test_negative_cache_ttl_is_short():
-    _require_redis()
+def test_negative_cache_ttl_is_short(monkeypatch):
+    """Negative entries are stored with the short TTL from settings."""
+    import time
+
+    monkeypatch.setattr(cache_mod, "_store", {})
 
     kind = "route"
     parts = ("neg", str(uuid.uuid4().int % 10000))
     key = _cache_key(kind, *parts)
 
+    before = time.time()
     set_negative(kind, *parts, error={"status": "FAILED"})
-    ttl = redis_client.ttl(key)
+    expires, payload = cache_mod._store[key]
 
-    assert 0 < ttl <= settings.ttl_negative_s
-    redis_client.delete(key)
+    assert payload["negative"] is True
+    # expiry sits within the configured short window, not the route TTL
+    assert before < expires <= before + settings.ttl_negative_s + 1
+    assert settings.ttl_negative_s < settings.ttl_route_s
 
 
 def test_missing_end_still_presents_known_place():

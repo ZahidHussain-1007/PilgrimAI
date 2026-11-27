@@ -18,7 +18,7 @@ import json
 from pathlib import Path
 
 from app.agents import accommodation, budget, temple, travel
-from app.pipeline import safety, validator
+from app.pipeline import validator
 from app.travel.schemas import Coordinate, ResolvedPlace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -126,22 +126,6 @@ def test_price_radius_ac_parsing_regressions():
     assert accommodation._within_km("within 2 km under ₹200") == 2.0
     # occupancy intent recognised (drives the honesty note)
     assert accommodation._wants_occupancy("family of 4") is True
-
-
-# --------------------------------------------------------------------- D04
-def test_hindi_variants_and_facility_discovery_routing():
-    assert safety.detect("मुझे सांस नहीं आ रही है") is True
-    assert safety.detect("मुझे सीने में तेज दर्द है") is True
-    assert safety.detect("एम्बुलेंस चाहिए") is True
-    assert safety.detect("chest pain") is True
-    # facility discovery goes to the agents, not the safety gate…
-    assert safety.detect("ambulance station near Yadadri") is False
-    assert safety.detect("police station near Karimnagar") is False
-    # …but genuine urgent help with a geo word stays protected
-    assert safety.detect("need ambulance near me") is True
-    reply = safety.response("मुझे सांस नहीं आ रही है")
-    assert reply["language"] == "hi"
-    assert "112" in reply["reply"] and "108" in reply["reply"]
 
 
 # --------------------------------------------------------------------- R01

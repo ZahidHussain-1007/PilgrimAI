@@ -55,9 +55,7 @@ class Settings(BaseSettings):
     google_model: str = "gemini-2.5-flash"
     groq_model: str = "openai/gpt-oss-120b"
 
-    # --- Session store ---
-    redis_host: str = "localhost"
-    redis_port: int = 6379
+    # --- Session store (local file-backed; no external cache server) ---
     session_ttl_s: int = 86_400
 
     # --- OSRM (free, no key) ---

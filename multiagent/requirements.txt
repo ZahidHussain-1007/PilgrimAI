@@ -1,6 +1,5 @@
 fastapi==0.142.2
 uvicorn==0.54.0
-redis==8.1.0
 pydantic==2.13.4
 pydantic-settings==2.15.0
 python-dotenv==1.2.2

@@ -68,8 +68,19 @@ def test_whitespace_message_returns_400():
     assert response.status_code == 400
 
 
-def test_emergency_bypasses_brain():
-    with patch("app.api.chat.understand") as mock_brain:
+def test_emergency_is_classified_by_the_brain():
+    """The regex safety gate is gone: the brain classifies emergencies and
+    the reply comes from the model, not a fixed policy sentence."""
+    brain = BrainResult(
+        language="en",
+        category="emergency",
+        rewritten_query="Someone is unconscious and not breathing.",
+        direct_reply="Call 112 for police and 108 for an ambulance now.",
+        subqueries=[],
+    )
+    with patch("app.api.chat.understand", return_value=brain) as mock_brain, patch(
+        "app.api.chat.get_session", return_value=None
+    ), patch("app.api.chat.save_session", return_value=True):
         response = client.post(
             "/chat",
             json={"message": "Someone is unconscious and not breathing."},
@@ -77,10 +88,10 @@ def test_emergency_bypasses_brain():
 
     assert response.status_code == 200
     data = response.json()
-    assert data["status"] == "EMERGENCY"
     assert data["category"] == "emergency"
     assert data["reply"]
-    mock_brain.assert_not_called()
+    assert "112" in data["reply"]
+    mock_brain.assert_called_once()
 
 
 def test_greeting_answered_directly():

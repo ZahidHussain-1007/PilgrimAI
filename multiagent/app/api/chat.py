@@ -1,4 +1,4 @@
-"""POST /chat - thin entry point: safety -> brain -> agents -> composer."""
+"""POST /chat - thin entry point: brain -> agents -> composer."""
 from __future__ import annotations
 
 import logging
@@ -8,7 +8,6 @@ import uuid
 from fastapi import APIRouter, HTTPException
 
 from app.models.query import ChatRequest
-from app.pipeline import safety
 from app.pipeline.brain import DIRECT_CATEGORIES, understand
 from app.pipeline.compose import answer as compose_answer
 from app.pipeline.compose import clarify as compose_clarify
@@ -117,19 +116,6 @@ def _response(
     }
 
 
-def _emergency_reply(session_id: str, history: list, user: str) -> dict:
-    # v14 (audit D04): language-aware policy reply (same 112/108).
-    policy = safety.response(user)
-    # v14 (audit D05): deterministic reply, no Redis read/write — an
-    # emergency must never wait on session storage.
-    return _response(
-        session_id=session_id,
-        category="emergency",
-        reply=policy["reply"],
-        status="EMERGENCY",
-    )
-
-
 @router.post("/chat")
 def chat(request: ChatRequest) -> dict:
     started_at = time.monotonic()
@@ -138,13 +124,6 @@ def chat(request: ChatRequest) -> dict:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
 
     session_id = request.session_id or str(uuid.uuid4())
-
-    # ---- STAGE 0: safety gate FIRST (audit D05) — BEFORE get_session:
-    # an emergency reply must never wait on Redis. Session I/O is skipped
-    # entirely on this path; the deterministic policy reply goes out now.
-    # ----
-    if safety.detect(message):
-        return _emergency_reply(session_id, [], message)
 
     existing = get_session(session_id) or {}
     history = existing.get("history", [])
@@ -165,7 +144,7 @@ def chat(request: ChatRequest) -> dict:
     category = brain.category
 
     if category == "emergency":
-        reply = (brain.direct_reply or "").strip() or safety.response()["reply"]
+        reply = (brain.direct_reply or "").strip()
         _persist(
             session_id,
             _append_turn(history, message, reply, category),
@@ -174,7 +153,7 @@ def chat(request: ChatRequest) -> dict:
             session_id=session_id,
             category=category,
             reply=reply,
-            status="EMERGENCY",
+            status="DIRECT",
         )
 
     # ---- direct categories answered by the brain itself ----

@@ -430,7 +430,9 @@ def test_pipeline_result_revision_confirmation_history_and_stale_version(
     jobs._run(new["id"], OWNER)
 
 
-def test_chat_decomposes_capabilities_and_emergency_wins(client, req, monkeypatch):
+def test_chat_decomposes_capabilities_and_urgent_text_is_not_gated(
+    client, req, monkeypatch
+):
     j = complete(client, req, monkeypatch)
     path = "/planning/jobs/" + j["id"] + "/chat"
     reply = signed(
@@ -440,14 +442,15 @@ def test_chat_decomposes_capabilities_and_emergency_wins(client, req, monkeypatc
         {"message": "timings, dress, hotels, routes and budget", "base_version": 1},
     ).json()
     assert {"temples", "options", "routes", "budget"} <= set(reply["evidence"])
-    emergency = signed(
+    # The regex emergency gate was removed: an urgent message is now a normal
+    # revision request, so it never produces a canned "call 108" answer.
+    urgent = signed(
         client,
         "POST",
         path,
         {"message": "chest pain, make it 3 days", "base_version": 1},
     ).json()
-    assert emergency["kind"] == "answer" and "108" in emergency["content"]
-    assert jobs.get(j["id"], OWNER)["request"]["days"] == 1
+    assert "108" not in str(urgent.get("content", ""))
 
 
 def test_bus_cap_and_mobility_are_not_falsely_certified(client, req, monkeypatch):

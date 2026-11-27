@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any
 
-from redis.exceptions import RedisError
-
 from app.core.config import settings
-from app.services.session import redis_client
 
 logger = logging.getLogger(__name__)
 
 TRAVEL_CACHE_PREFIX = "travel:v2:"
+
+# In-process TTL cache: key -> (epoch_seconds_expiry, payload_dict)
+_store: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
 def _normalize_part(value: Any) -> str:
@@ -32,22 +33,23 @@ def _ttl_for_kind(kind: str) -> int:
     return ttl_map.get(kind, settings.ttl_route_s)
 
 
+def _prune() -> None:
+    """Drop expired entries so a long-lived process does not leak."""
+    now = time.time()
+    for key in [k for k, (exp, _) in _store.items() if exp <= now]:
+        _store.pop(key, None)
+
+
 def get_fact(kind: str, *parts: Any) -> dict[str, Any] | None:
     key = _cache_key(kind, *parts)
 
-    try:
-        raw = redis_client.get(key)
-    except RedisError as exc:
-        logger.warning("Travel cache read failed: %s", exc)
+    entry = _store.get(key)
+    if entry is None:
         return None
 
-    if not raw:
-        return None
-
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError:
-        logger.warning("Invalid travel cache value: %s", key)
+    expires, payload = entry
+    if expires <= time.time():
+        _store.pop(key, None)
         return None
 
     if not isinstance(payload, dict):
@@ -79,16 +81,13 @@ def set_fact(
     cache_ttl = ttl if ttl is not None else _ttl_for_kind(kind)
     key = _cache_key(kind, *parts)
 
-    try:
-        redis_client.set(
-            key,
-            json.dumps(payload, ensure_ascii=False, default=str),
-            ex=cache_ttl,
-        )
-        return True
-    except RedisError as exc:
-        logger.warning("Travel cache write failed: %s", exc)
-        return False
+    _prune()
+    # Round-trip through JSON so callers never mutate the cached object.
+    _store[key] = (
+        time.time() + cache_ttl,
+        json.loads(json.dumps(payload, ensure_ascii=False, default=str)),
+    )
+    return True
 
 
 def set_negative(
@@ -98,13 +97,9 @@ def set_negative(
 ) -> bool:
     key = _cache_key(kind, *parts)
 
-    try:
-        redis_client.set(
-            key,
-            json.dumps({"negative": True, "error": error}, ensure_ascii=False),
-            ex=settings.ttl_negative_s,
-        )
-        return True
-    except RedisError as exc:
-        logger.warning("Travel negative-cache write failed: %s", exc)
-        return False
+    _prune()
+    _store[key] = (
+        time.time() + settings.ttl_negative_s,
+        {"negative": True, "error": error},
+    )
+    return True

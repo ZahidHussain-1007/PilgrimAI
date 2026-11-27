@@ -8,7 +8,6 @@ import re
 import time
 from typing import Literal
 
-from app.pipeline import safety
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -127,16 +126,6 @@ def cancel(job_id: str, principal=Depends(owner)):
         raise HTTPException(404, "Itinerary not found") from None
 
 
-def _emergency(text):
-    return bool(
-        re.search(
-            r"chest pain|cannot breathe|can.t breathe|unconscious|గుండె నొప్పి|ఊపిరి|सीने में दर्द|सांस नहीं",
-            text,
-            re.I,
-        )
-    ) or safety.detect(text)
-
-
 @router.post("/jobs/{job_id}/chat")
 def chat(job_id: str, body: RevisionRequest, principal=Depends(owner)):
     _rate_limit(principal, "chat")
@@ -144,8 +133,6 @@ def chat(job_id: str, body: RevisionRequest, principal=Depends(owner)):
         job = jobs.get(job_id, principal)
     except KeyError:
         raise HTTPException(404, "Itinerary not found") from None
-    if _emergency(body.message):
-        return {"kind": "answer", "content": safety.response(body.message)["reply"]}
     if body.base_version != job["version"]:
         raise HTTPException(409, "Itinerary version changed; reload before revising.")
     if not job.get("result"):
@@ -247,8 +234,6 @@ class DiscoverRequest(BaseModel):
 @router.post("/discover")
 def discover(body: DiscoverRequest, principal=Depends(owner)):
     _rate_limit(principal, "discover")
-    if _emergency(body.message):
-        return {"content": safety.response(body.message)["reply"], "suggestions": []}
     from app.agents.temple import _TEMPLE_DIR
     from app.api.temple_suggest import CATALOG
 
