@@ -625,7 +625,54 @@ _OVERPASS_FILTERS = {
         "tourism",
         r"^(attraction|museum|viewpoint|artwork|gallery|zoo|theme_park)$",
     ),
+    # Corridor discovery (on-the-way stops). Kept separate from "attraction"
+    # so the planner can widen the net to heritage/religious sites that are
+    # worth a stop without treating every artwork as a candidate.
+    "sight": (
+        "tourism",
+        r"^(attraction|museum|viewpoint|zoo|theme_park|gallery)$",
+    ),
+    "worship": (
+        "amenity",
+        r"^place_of_worship$",
+    ),
+    "historic": (
+        "historic",
+        r"^(fort|monument|archaeological_site|ruins|temple|memorial)$",
+    ),
+    "park": (
+        "leisure",
+        r"^(park|nature_reserve|garden)$",
+    ),
 }
+
+# Exact tag=value pairs used for corridor queries.
+#
+# Corridor search runs many small queries along a route, so it must NOT reuse
+# the regex filters above: Overpass evaluates `["key"~"^(a|b|c)$"]` over the
+# whole radius and answers a route-sized sweep with 502s. Equality matches are
+# index-backed and orders of magnitude cheaper. Same POI coverage, no regex.
+_OVERPASS_EXACT: dict[str, tuple[tuple[str, str], ...]] = {
+    "sight": (
+        ("tourism", "attraction"),
+        ("tourism", "museum"),
+        ("tourism", "zoo"),
+        ("tourism", "theme_park"),
+        ("tourism", "viewpoint"),
+    ),
+    "historic": (
+        ("historic", "fort"),
+        ("historic", "monument"),
+        ("historic", "archaeological_site"),
+        ("historic", "memorial"),
+    ),
+    "worship": (("amenity", "place_of_worship"),),
+    "park": (
+        ("leisure", "park"),
+        ("leisure", "nature_reserve"),
+    ),
+}
+
 
 
 def _haversine_km(a_lat: float, a_lng: float, b_lat: float, b_lng: float) -> float:

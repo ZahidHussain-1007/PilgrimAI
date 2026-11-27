@@ -10,9 +10,21 @@ import {
 const box = "rounded-2xl border border-[#e8d9c2] bg-[#fffdf9] p-5";
 const cash = (n: number) =>
   "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+function mapUrl(o: Record<string, unknown>, fallbackName?: string) {
+  for (const key of ["maps_url", "map_link", "google_maps_url", "url"]) {
+    const url = safeUrl(o[key]);
+    if (url) return url;
+  }
+  const lat = typeof o.lat === "number" ? o.lat : typeof o.latitude === "number" ? o.latitude : null;
+  const lng = typeof o.lng === "number" ? o.lng : typeof o.longitude === "number" ? o.longitude : null;
+  if (lat !== null && lng !== null) return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+  const name = String(o.name || fallbackName || "").trim();
+  const address = String(o.address || "").trim();
+  const query = [name, address].filter(Boolean).join(", ");
+  return query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : null;
+}
 export function PlanOverview({
   job,
-  onAlternative,
 }: {
   job: PlanningJob;
   onAlternative?: (changes: Record<string, unknown>) => void;
@@ -24,15 +36,15 @@ export function PlanOverview({
     (t) =>
       t.id === (job.request.primary_temple_id || job.request.temple_ids[0]),
   );
+  const plannedCount = r.days.filter((d) => d.items.some((i) => i.type === "visit")).length;
   return (
-    <section className={box} data-plan-overview>
-      <h2 className="font-serif text-xl">{p("overview")}</h2>
-      <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <section className="rounded-2xl border border-[#e8d9c2] bg-[#fffdf9] px-5 py-4" data-plan-overview>
+      <dl className="grid grid-cols-2 gap-x-5 gap-y-4 md:grid-cols-4">
         {[
-          [p("primary"), primary?.name],
+          [p("primary"), primary?.name || r.temples[0]?.name],
           [
             p("plannedDays"),
-            `${r.days.filter((d) => d.items.some((i) => i.type === "visit")).length} / ${job.request.days}`,
+            `${plannedCount} / ${job.request.days}`,
           ],
           [
             p("travellers"),
@@ -42,61 +54,12 @@ export function PlanOverview({
           ],
           [p("stay_mode"), p(job.request.stay_mode || "daily_return")],
         ].map(([label, value]) => (
-          <div key={label}>
+          <div key={label} className="min-w-0">
             <dt className="text-xs text-[#796b5d]">{label}</dt>
-            <dd className="mt-1 text-sm font-semibold">{value}</dd>
+            <dd className="mt-1 truncate text-sm font-semibold">{value}</dd>
           </div>
         ))}
       </dl>
-      <h3 className="mt-5 font-semibold">{p("rationale")}</h3>
-      <p className="mt-2 text-sm leading-6 text-[#796b5d]">
-        {p("rationaleBody")}
-      </p>
-      {!!r.alternatives?.length && (
-        <div className="mt-4 rounded-xl bg-[#faf0df] p-4">
-          <h3 className="font-semibold">{p("nextSteps")}</h3>
-          <ul className="mt-2 list-disc space-y-2 pl-5 text-sm">
-            {r.alternatives.map((a, i) => (
-              <li key={i}>{p(a.action)}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {r.alternatives
-        ?.filter((a) => a.checked_days)
-        .map((a, index) => (
-          <details
-            className="mt-4 rounded-xl border border-[#e8d9c2] p-4"
-            key={index}
-          >
-            <summary className="cursor-pointer font-semibold">
-              {p("longerAlternative")} · {a.suggested_days} {p("days")}
-            </summary>
-            <p className="mt-3 text-sm">
-              {a.checked_feasible ? p("draft") : p("alternativeIncomplete")}
-            </p>
-            {a.checked_days?.map((d) => (
-              <div key={d.date} className="mt-3 text-sm">
-                <time className="font-semibold">{d.date}</time>
-                {d.items
-                  .filter((i) => i.type === "visit")
-                  .map((i, n) => (
-                    <p className="mt-1" key={n}>
-                      {i.start}–{i.end} · {i.title}
-                    </p>
-                  ))}
-              </div>
-            ))}
-            {a.checked_feasible && a.changes && onAlternative && (
-              <button
-                className="mt-3 rounded-full border border-[#d7b98d] px-4 py-2 text-sm text-[#82501c]"
-                onClick={() => onAlternative(a.changes!)}
-              >
-                {p("reviewAlternative")}
-              </button>
-            )}
-          </details>
-        ))}
     </section>
   );
 }
@@ -205,320 +168,449 @@ export function BudgetSummary({ job }: { job: PlanningJob }) {
   const priced = b.items
     ? b.items.some((e) => e.quantity > 0 && e.low !== null)
     : true;
+  const groups = [
+    {
+      name: "Transportation",
+      categories: ["fuel", "tolls", "parking", "transport", "transportation", "travel"],
+    },
+    { name: "Accommodation", categories: ["stay", "accommodation", "hotel"] },
+    { name: "Food", categories: ["food", "meal", "meals"] },
+    {
+      name: "Other expenses",
+      categories: [
+        "darshan_sevas",
+        "attraction_entry",
+        "miscellaneous",
+        "other",
+        "entry",
+      ],
+    },
+  ];
+  const ledger = b.items || [];
+  const categoryTotals =
+    b.categories ||
+    b.components?.map((component) => ({
+      category: component.name,
+      low: component.low,
+      high: component.high,
+      status: "estimated",
+    })) ||
+    [];
+  const amount = (low: number, high: number) =>
+    low === high ? cash(low) : `${cash(low)}–${cash(high)}`;
+  const getRows = (category: string) => {
+    const entries = ledger.filter((entry) => entry.category === category);
+    const pricedEntries = entries.filter(
+      (entry) =>
+        entry.quantity > 0 &&
+        (entry.status === "estimated" || entry.status === "catalog_price") &&
+        typeof entry.low === "number" &&
+        typeof entry.high === "number",
+    );
+    if (pricedEntries.length) {
+      return {
+        rows: [
+          {
+            label: p(category),
+            value: amount(
+              pricedEntries.reduce((sum, entry) => sum + entry.low!, 0),
+              pricedEntries.reduce((sum, entry) => sum + entry.high!, 0),
+            ),
+          },
+        ],
+        unavailable: entries.some((entry) => entry.status === "unknown"),
+      };
+    }
+
+    if (!ledger.length) {
+      const total = categoryTotals.find(
+        (item) => item.category.toLowerCase() === category,
+      );
+      if (
+        total &&
+        total.status !== "unknown" &&
+        total.status !== "not_required" &&
+        typeof total.low === "number" &&
+        typeof total.high === "number"
+      ) {
+        return {
+          rows: [{ label: p(category), value: amount(total.low, total.high) }],
+          unavailable: false,
+        };
+      }
+    }
+    return {
+      rows: [],
+      unavailable: entries.some((entry) => entry.status === "unknown"),
+    };
+  };
   return (
-    <section className={box} data-plan-budget>
-      <h2 className="font-serif text-xl">{p("budgetTitle")}</h2>
-      <p className="mt-3 text-sm text-[#796b5d]">
-        {p(
-          b.total_type ||
-            (!b.complete ? "partial_subtotal" : "planning_estimate"),
-        )}
-      </p>
-      <p className="mt-1 text-2xl font-semibold text-[#9c5e19]">
-        {priced ? `${cash(b.low)}–${cash(b.high)}` : p("unknownCost")}
-      </p>
-      {b.known_subtotal !== undefined && (
-        <p className="mt-3 text-xs text-[#796b5d]">
-          {p("catalogSubtotal")}: {cash(b.known_subtotal)}
-        </p>
-      )}
-      {b.estimated_subtotal && (
-        <p className="mt-1 text-xs text-[#796b5d]">
-          {p("estimatedSubtotal")}: {cash(b.estimated_subtotal.low)}–
-          {cash(b.estimated_subtotal.high)}
-        </p>
-      )}
-      {b.per_person && (
-        <p className="mt-2 text-sm">
-          {p("perPerson")}:{" "}
-          {priced
-            ? `${cash(b.per_person.low)}–${cash(b.per_person.high)}`
-            : p("unknownCost")}
-        </p>
-      )}
-      <p className="mt-2 text-xs">
-        {p("confidence")}: {p(b.confidence || "low")}
-      </p>
-      {!b.complete && (
-        <p className="mt-3 rounded-xl bg-[#faf0df] p-3 text-sm leading-6">
-          {p("subtotalNotice")}
-        </p>
-      )}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {(
-          b.categories ||
-          b.components?.map((c) => ({
-            category: c.name,
-            low: c.low,
-            high: c.high,
-            status: "estimated",
-          })) ||
-          []
-        ).map((c) => (
-          <div key={c.category} className="rounded-xl bg-[#faf5ec] p-3">
-            <h3 className="text-sm font-semibold">{p(c.category)}</h3>
-            <p className="mt-1 text-sm">
-              {c.status === "unknown"
-                ? p("unknownCost")
-                : `${cash(c.low)}–${cash(c.high)}`}
-            </p>
-            <p className="mt-1 text-xs leading-5 text-[#796b5d]">
-              {p(c.status)}
-            </p>
-          </div>
-        ))}
-      </div>
-      {!!b.daywise?.length && (
-        <div className="mt-5">
-          <h3 className="font-semibold">{p("daywise")}</h3>
-          <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            {b.daywise.map((d) => (
-              <div
-                key={d.date}
-                className="rounded-xl border border-[#e8d9c2] p-3 text-sm"
-              >
-                <time>{d.date}</time>
-                <strong className="ml-3">
-                  {cash(d.low)}–{cash(d.high)}
-                </strong>
-                {d.unknown.length > 0 && (
-                  <p className="mt-2 text-xs text-[#796b5d]">
-                    {p("missing")}: {d.unknown.map(p).join(", ")}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
+    <section className="rounded-2xl border border-[#e8d9c2] bg-[#fffdf9] p-5" data-plan-budget>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-xl">{p("budgetTitle")}</h2>
+          <p className="mt-1 text-xs text-[#796b5d]">{p("planning_estimate")}</p>
         </div>
-      )}
-      {!!b.items?.length && (
-        <details className="mt-4">
-          <summary className="cursor-pointer font-semibold text-[#9c5e19]">
-            {p("ledger")}
-          </summary>
-          <div className="mt-3 max-h-96 space-y-2 overflow-y-auto">
-            {b.items.map((e, i) => (
-              <div key={i} className="rounded-xl bg-[#faf5ec] p-3 text-xs">
-                <p className="font-semibold">
-                  {e.date} · {p(e.category)} · {e.quantity} ×{" "}
-                  {e.unit_low === null ? p("unknown") : cash(e.unit_low)}–
-                  {e.unit_high === null ? p("unknown") : cash(e.unit_high)}
-                </p>
-                <p className="mt-1">{p(e.status)}</p>
-                {e.source && (
-                  <p className="mt-1 break-words text-[#796b5d]">
-                    {p("source")}: {e.source}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-      {!!b.missing.length && (
-        <p className="mt-4 text-sm">
-          {p("missing")}: {b.missing.map(p).join(", ")}
+        <p className="text-2xl font-semibold text-[#9c5e19]">
+          {priced ? `${cash(b.low)}–${cash(b.high)}` : p("unknownCost")}
         </p>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-3 md:grid-cols-4">
+        {groups.map((group) => {
+          const details = group.categories.flatMap((category) => {
+            const result = getRows(category);
+            return result.rows.map((row) => ({ ...row, key: category }));
+          });
+          const unavailable =
+            group.categories.some((category) => getRows(category).unavailable) ||
+            (group.name === "Transportation" &&
+              b.missing.includes("transport_fare"));
+          if (!details.length && !unavailable) return null;
+          return (
+            <div key={group.name} className="min-w-0">
+              <h3 className="text-xs font-semibold text-[#796b5d]">
+                {group.name}
+              </h3>
+              <ul className="mt-1 space-y-1">
+                {details.map((row) => (
+                  <li
+                    key={row.key}
+                    className="flex items-start justify-between gap-2 text-xs"
+                  >
+                    <span>{row.label}</span>
+                    <span className="shrink-0 font-semibold">{row.value}</span>
+                  </li>
+                ))}
+              </ul>
+              {unavailable && (
+                <p className="mt-1 text-[10px] text-[#8a8174]">
+                  {details.length ? "Some costs unavailable" : "Estimate unavailable"}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+function RecommendationRow({
+  title,
+  items,
+  kind,
+  dataAttribute,
+}: {
+  title: string;
+  items: Record<string, unknown>[];
+  kind: "hotel" | "restaurant";
+  dataAttribute: string;
+}) {
+  // Catalogue order is kept so the first listed property stays first, but the
+  // best-rated one is badged: the dataset carries no rating for some hotels,
+  // so fall back to the first item rather than inventing a ranking.
+  const numeric = (value: unknown) => {
+    const parsed =
+      typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const bestIndex = (() => {
+    let best = 0;
+    let bestScore = numeric(items[0]?.rating) ?? -1;
+    for (let i = 1; i < items.length; i += 1) {
+      const score = numeric(items[i].rating);
+      if (score !== null && score > bestScore) {
+        best = i;
+        bestScore = score;
+      }
+    }
+    return best;
+  })();
+  return (
+    <section
+      className="rounded-2xl border border-[#e8d9c2] bg-[#fffdf9] p-5"
+      {...{ [dataAttribute]: "" }}
+    >
+      <h2 className="font-serif text-xl">{title}</h2>
+      {items.length === 0 ? (
+        <p className="mt-3 text-sm text-[#796b5d]">No recommendations available.</p>
+      ) : (
+        <div className="itinerary-horizontal mt-4 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
+          {items.map((o, i) => {
+            const name = String(o.name || "");
+            const address = String(o.address || o.location || "");
+            const distance = typeof o.distance_km === "number"
+              ? `${o.distance_km} km`
+              : typeof o.distance_to_primary_km === "number"
+                ? `${o.distance_to_primary_km} km`
+                : "";
+            // Price must always be shown: a stated range first, then a
+            // banded range from the catalogue's low/high, then the
+            // restaurant price category ("₹1–200"), else "Price not listed".
+            const priceRange =
+              kind === "hotel"
+                ? String(o.price_range || "").trim() ||
+                  (typeof o.price_low === "number" && typeof o.price_high === "number"
+                    ? `₹${o.price_low.toLocaleString("en-IN")}–₹${o.price_high.toLocaleString("en-IN")}`
+                    : "")
+                : String(o.price_category || "").trim() ||
+                  (typeof o.price_low === "number" && typeof o.price_high === "number"
+                    ? `₹${o.price_low.toLocaleString("en-IN")}–₹${o.price_high.toLocaleString("en-IN")}`
+                    : "");
+            const kindLabel = kind === "hotel"
+              ? String(o.hotel_type || "").trim()
+              : [
+                  Array.isArray(o.cuisine) ? o.cuisine.join(" · ") : String(o.cuisine || ""),
+                  o.pure_veg === true ? "Pure veg" : "",
+                ].filter(Boolean).join(" · ");
+            const rating = typeof o.rating === "number"
+              ? o.rating
+              : typeof o.rating === "string" && o.rating.trim()
+                ? o.rating
+                : "";
+            const reviews = typeof o.reviews === "number" ? o.reviews : null;
+            const lead = i === bestIndex;
+            const url = mapUrl(o, name);
+            return (
+              <article
+                key={i}
+                className={
+                  "flex min-h-[200px] w-[248px] shrink-0 snap-start flex-col rounded-xl border p-4 " +
+                  (lead
+                    ? "border-[#b66a13] bg-[#fdf3e4]"
+                    : "border-[#eee2cf] bg-[#faf6ef]")
+                }
+              >
+                <div className="min-h-0 flex-1">
+                  {lead && (
+                    <span className="mb-2 inline-block rounded-full bg-[#b66a13] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+                      Top pick
+                    </span>
+                  )}
+                  <h3 className="line-clamp-2 text-sm font-semibold">{name}</h3>
+                  {kindLabel && (
+                    <p className="mt-1 line-clamp-1 text-xs text-[#796b5d]">{kindLabel}</p>
+                  )}
+                  <p className="mt-2 text-sm font-semibold text-[#9c5e19]">
+                    {priceRange || "Price not listed"}
+                  </p>
+                  {(address || distance) && (
+                    <p className="mt-2 line-clamp-2 text-xs text-[#796b5d]">
+                      {[address, distance].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
+                  {rating !== "" && (
+                    <p className="mt-2 text-xs font-semibold text-[#9c5e19]">
+                      ★ {rating}
+                      {reviews !== null && (
+                        <span className="font-normal text-[#796b5d]"> ({reviews})</span>
+                      )}
+                    </p>
+                  )}
+                </div>
+                {url && (
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-3 inline-flex h-9 items-center justify-center rounded-full border border-[#d7b98d] px-4 text-xs font-semibold text-[#82501c]"
+                  >
+                    Navigate ↗
+                  </a>
+                )}
+              </article>
+            );
+          })}
+        </div>
       )}
     </section>
   );
 }
+
 export function DiscoveryCards({ job }: { job: PlanningJob }) {
-  const { lang } = useT();
-  const p = (k: string) => planningT(lang, k);
   const result = job.result!;
-  const groups = ["hotels", "restaurants"] as const;
   return (
-    <section className={box} data-discoveries>
-      <h2 className="font-serif text-xl">{p("options")}</h2>
-      {result.options.notes?.map((note) => (
-        <p key={note} className="mt-3 rounded-xl bg-[#faf0df] p-3 text-sm">
-          {p(note)}
-        </p>
-      ))}
-      {groups.map((key) => (
-        <details
-          key={key}
-          className="mt-4"
-          open={key === "hotels" && job.request.stay_mode === "overnight"}
-        >
-          <summary className="cursor-pointer font-serif text-lg">
-            {p(key)} · {result.options[key].length}
-          </summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            {result.options[key].map((o, i) => (
-              <article
-                key={i}
-                className="min-w-0 rounded-xl bg-[#faf5ec] p-4 text-sm"
-              >
-                <h3 className="font-semibold">{String(o.name || "")}</h3>
-                <p className="mt-2 text-xs leading-5">
-                  {p("address")}: {String(o.address || p("unknown"))}
-                </p>
-                <p className="mt-2">
-                  {String(
-                    o.price_range || o.average_cost_for_one || p("unknown"),
-                  )}
-                </p>
-                {key === "hotels" ? (
-                  <>
-                    <p className="mt-2 text-xs">
-                      {p("capacity")}:{" "}
-                      {typeof o.capacity_per_room === "number"
-                        ? o.capacity_per_room
-                        : p("unknown")}{" "}
-                      · {p("extraBed")}:{" "}
-                      {o.extra_bed === true
-                        ? p("confirmed")
-                        : o.extra_bed === false
-                          ? p("none")
-                          : p("unknown")}
-                    </p>
-                    <p className="mt-2 text-xs">
-                      {p(String(o.match_status || "capacity_unknown"))}
-                    </p>
-                    <p className="mt-2 text-xs">
-                      {p("checkin")}: {String(o.check_in || p("unknown"))} ·{" "}
-                      {p("checkout")}: {String(o.check_out || p("unknown"))}
-                    </p>
-                    <p className="mt-2 text-xs">
-                      {p("availability")}:{" "}
-                      {p(String(o.availability || "unverified"))} ·{" "}
-                      {p(String(o.booking_status || "not_booked"))}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p className="mt-2 text-xs">
-                      {p(String(o.diet_evidence || "unverified"))} ·{" "}
-                      {String(o.hours || p("unknown"))}
-                    </p>
-                    {o.lat === null && (
-                      <p className="mt-2 text-xs leading-5 text-[#796b5d]">
-                        {p("transferUnconfirmed")}
-                      </p>
-                    )}
-                  </>
-                )}
-                <p className="mt-2 text-xs text-[#796b5d]">
-                  {p("catalog_not_live")}
-                </p>
-                <p className="mt-1 text-xs">
-                  {p("lastVerified")}:{" "}
-                  {typeof o.last_verified === "string"
-                    ? o.last_verified
-                    : p("unknown")}
-                </p>
-                {key === "hotels" && (
-                  <>
-                    <p className="mt-2 text-xs">
-                      {String(o.hotel_type || p("unknown"))}
-                    </p>
-                    <p className="mt-1 text-xs">
-                      {p("travellers")}: {String(o.requested_people || "")} ·{" "}
-                      {p("rooms")}: {String(o.requested_rooms || "")}
-                    </p>
-                    <p className="mt-1 text-xs">
-                      {p("distanceToPrimary")}:{" "}
-                      {typeof o.distance_to_primary_km === "number"
-                        ? `${o.distance_to_primary_km} km · ${String(o.distance_source)}`
-                        : p("unknown")}
-                    </p>
-                  </>
-                )}
-                <div className="mt-3 flex flex-wrap gap-3 text-xs text-[#9c5e19]">
-                  {safeUrl(o.maps_url || o.map_link) && (
-                    <a
-                      href={safeUrl(o.maps_url || o.map_link)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline"
-                    >
-                      Google Maps ↗
-                    </a>
-                  )}
-                  {safeUrl(o.source_url) && (
-                    <a
-                      href={safeUrl(o.source_url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline"
-                    >
-                      {p("source")} ↗
-                    </a>
-                  )}
-                  {o.booking_links && typeof o.booking_links === "object"
-                    ? Object.entries(o.booking_links).map(([name, url]) =>
-                        safeUrl(url) ? (
-                          <a
-                            key={name}
-                            href={safeUrl(url)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline"
-                          >
-                            {name} ↗
-                          </a>
-                        ) : null,
-                      )
-                    : null}
-                </div>
-              </article>
-            ))}
-          </div>
-        </details>
-      ))}
-    </section>
+    <>
+      <RecommendationRow
+        title="Hotels"
+        items={result.options.hotels}
+        kind="hotel"
+        dataAttribute="data-hotels"
+      />
+      <RecommendationRow
+        title="Restaurants"
+        items={result.options.restaurants}
+        kind="restaurant"
+        dataAttribute="data-restaurants"
+      />
+    </>
   );
 }
 export function AttractionSelection({ job }: { job: PlanningJob }) {
   const { lang } = useT();
   const p = (k: string) => planningT(lang, k);
   const list = job.result?.attractions || [];
+  // Two kinds of entry reach this list:
+  //  * catalog temples evaluated as candidates (may be "scheduled"/"optional")
+  //  * curated places from the primary temple's own `nearby_places` list,
+  //    which have no coordinates or hours and can never be timed stops.
+  const isScheduled = (a: (typeof list)[number]) => a.classification === "scheduled";
+  const hasHours = (a: (typeof list)[number]) =>
+    a.reason !== "coordinates_or_hours_missing";
+  const ordered = [
+    ...list.filter(isScheduled),
+    ...list.filter((a) => !isScheduled(a)),
+  ];
   return (
-    <section className={box} data-attractions>
-      <h2 className="font-serif text-xl">{p("nearby")}</h2>
-      {["scheduled", "optional", "excluded"].map((group) => (
-        <div key={group} className="mt-4">
-          <h3 className="font-semibold">
-            {p(group)} · {list.filter((a) => a.classification === group).length}
-          </h3>
-          <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            {list
-              .filter((a) => a.classification === group)
-              .map((a, i) => (
-                <article
-                  key={i}
-                  className="rounded-xl bg-[#faf5ec] p-3 text-sm"
-                >
+    <section className="rounded-2xl border border-[#e8d9c2] bg-[#fffdf9] p-5" data-attractions>
+      <h2 className="font-serif text-xl">Nearby attractions</h2>
+      <p className="mt-1 text-xs text-[#796b5d]">
+        Distances are straight-line from the primary temple. Only places with
+        published opening hours can be added to the timeline.
+      </p>
+      {list.length === 0 ? (
+        <p className="mt-3 text-sm text-[#796b5d]">No attraction recommendations available.</p>
+      ) : (
+        <div className="itinerary-horizontal mt-4 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
+          {ordered.map((a, i) => {
+            const url = safeUrl(a.url) ||
+              `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a.name)}`;
+            return (
+              <article
+                key={i}
+                className={
+                  "flex min-h-[190px] w-[240px] shrink-0 snap-start flex-col rounded-xl border p-4 " +
+                  (isScheduled(a)
+                    ? "border-[#b66a13] bg-[#fdf3e4]"
+                    : "border-[#eee2cf] bg-[#faf6ef]")
+                }
+              >
+                <div className="flex-1">
+                  {isScheduled(a) && (
+                    <span className="mb-2 inline-block rounded-full bg-[#b66a13] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+                      In your timeline
+                    </span>
+                  )}
+                  <h3 className="line-clamp-2 text-sm font-semibold">{a.name}</h3>
+                  {typeof a.distance_from_primary_km === "number" && (
+                    <p className="mt-2 text-xs font-semibold text-[#9c5e19]">
+                      {a.distance_from_primary_km} km away
+                    </p>
+                  )}
+                  {!hasHours(a) && (
+                    <p className="mt-1 text-xs text-[#796b5d]">
+                      Hours not published — listed for reference
+                    </p>
+                  )}
+                  <p className="mt-2 line-clamp-3 text-xs leading-5 text-[#796b5d]">
+                    {hasHours(a) ? p(a.reason) : ""}
+                  </p>
+                  {a.visit_minutes && (
+                    <p className="mt-2 text-xs">{a.visit_minutes} min</p>
+                  )}
+                </div>
+                {url && (
                   <a
-                    href={safeUrl(a.url)}
+                    href={url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-semibold text-[#9c5e19] underline"
+                    className="mt-3 inline-flex h-9 items-center justify-center rounded-full border border-[#d7b98d] px-4 text-xs font-semibold text-[#82501c]"
                   >
-                    {a.name} ↗
+                    Navigate ↗
                   </a>
-                  <p className="mt-2 text-xs leading-5 text-[#796b5d]">
-                    {p(a.reason)}
-                  </p>
-                  {!!a.reason_codes?.length && (
-                    <ul className="mt-2 list-disc pl-4 text-xs text-[#796b5d]">
-                      {a.reason_codes.map((code) => (
-                        <li key={code}>
-                          {p(code) === code ? p("validationIssue") : p(code)}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {a.visit_minutes && (
-                    <p className="mt-1 text-xs">{a.visit_minutes} min</p>
-                  )}
-                </article>
-              ))}
-          </div>
+                )}
+              </article>
+            );
+          })}
         </div>
-      ))}
+      )}
+    </section>
+  );
+}
+
+/**
+ * Places on the actual driving route, discovered from OpenStreetMap (primary)
+ * or model knowledge (fallback). These are NOT in the timeline: they carry no
+ * opening hours, so the scheduler never turns them into timed stops. The badge
+ * on each card says which source produced it, because "measured on this road"
+ * and "recalled by a model" deserve different levels of trust.
+ */
+export function CorridorStops({ job }: { job: PlanningJob }) {
+  const stops = job.result?.corridor || [];
+  if (stops.length === 0) return null;
+  const live = stops.filter((s) => s.source === "openstreetmap");
+  const recalled = stops.filter((s) => s.source !== "openstreetmap");
+  const ordered = [...live, ...recalled];
+  const primary = job.result?.temples?.[0]?.name || "";
+  const originLabel = job.request.origin;
+  return (
+    <section
+      className="rounded-2xl border border-[#e8d9c2] bg-[#fffdf9] p-5"
+      data-corridor
+    >
+      <h2 className="font-serif text-xl">On the way</h2>
+      <p className="mt-1 text-xs text-[#796b5d]">
+        Between {originLabel} and {primary}. These are stops you could make while
+        driving — they are not in the daily timeline, because no opening hours are
+        published for them.
+      </p>
+      <div className="itinerary-horizontal mt-4 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
+        {ordered.map((stop, i) => {
+          const url = safeUrl(stop.url);
+          const isLive = stop.source === "openstreetmap";
+          return (
+            <article
+              key={`${stop.name}-${i}`}
+              className="flex min-h-[176px] w-[248px] shrink-0 snap-start flex-col rounded-xl border border-[#eee2cf] bg-[#faf6ef] p-4"
+            >
+              <div className="min-h-0 flex-1">
+                <span
+                  className={
+                    "mb-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide " +
+                    (isLive
+                      ? "bg-[#dfeade] text-[#3f6139]"
+                      : "bg-[#f4e7d0] text-[#82501c]")
+                  }
+                >
+                  {isLive ? "Mapped" : "Check before you go"}
+                </span>
+                <h3 className="line-clamp-2 text-sm font-semibold">{stop.name}</h3>
+                {typeof stop.detour_km === "number" && (
+                  <p className="mt-2 text-xs font-semibold text-[#9c5e19]">
+                    {stop.detour_km} km off your route
+                  </p>
+                )}
+                {stop.why && (
+                  <p className="mt-2 line-clamp-3 text-xs leading-5 text-[#796b5d]">
+                    {stop.why}
+                  </p>
+                )}
+                {!stop.why && stop.corridor_kind && (
+                  <p className="mt-2 text-xs capitalize text-[#796b5d]">
+                    {stop.corridor_kind}
+                  </p>
+                )}
+              </div>
+              {url && (
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 inline-flex h-9 items-center justify-center rounded-full border border-[#d7b98d] px-4 text-xs font-semibold text-[#82501c]"
+                >
+                  Navigate ↗
+                </a>
+              )}
+            </article>
+          );
+        })}
+      </div>
+      {recalled.length > 0 && (
+        <p className="mt-3 text-xs text-[#796b5d]">
+          {recalled.length} of these come from general knowledge rather than live
+          map data (the map service was unavailable when this plan was built).
+          Confirm the location before relying on one.
+        </p>
+      )}
     </section>
   );
 }

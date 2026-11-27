@@ -13,9 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import BoundedSemaphore, RLock
 
-from . import evidence
+from app.core.config import settings
+
+from . import corridor as corridor_module
+from . import corridor_llm
+from . import explain as explain_module
+from . import discovery, engine, evidence
 from .models import PlanRequest
-from . import discovery, engine
 
 ROOT = Path(__file__).resolve().parents[3] / ".planning-runtime"
 LOCK = RLock()
@@ -237,6 +241,51 @@ def _run(job_id, owner):
             warnings.append(
                 "Budget is partial; unresolved categories are listed explicitly."
             )
+        # --- Corridor discovery: what is on the way there and back? ---------
+        # Runs after the schedule so it can never change or fail the plan, and
+        # only adds *reference* attractions (no opening hours => no timed stop).
+        corridor: list[dict] = []
+        if req.include_attractions and settings.corridor_enabled:
+            try:
+                primary_name = temples[0]["name"] if temples else ""
+                legs = []
+                if origin.get("lat") is not None and primary_name:
+                    start = (origin["lat"], origin["lng"])
+                    temple = (temples[0]["lat"], temples[0]["lng"])
+                    # Outbound always; the return leg is added only when its
+                    # geometry actually resolves, since the feature is about
+                    # things on the road, not a straight line.
+                    legs.append({"from": start, "to": temple, "label": "outbound"})
+                    if corridor_module.route_geometry(temple, start):
+                        legs.append({"from": temple, "to": start, "label": "return"})
+                known = {t["name"] for t in temples + candidates}
+                items = corridor_module.discover_corridor(legs, exclude_names=known)
+                if items:
+                    corridor = [
+                        corridor_module.to_attraction(i, primary_name) for i in items
+                    ]
+                elif legs:
+                    # Tier 2: OpenStreetMap was unavailable or empty (public
+                    # Overpass instances commonly answer 502 at capacity).
+                    # Fall back to model knowledge, still geometry-gated, and
+                    # clearly labelled as unverified in the UI.
+                    try:
+                        items = corridor_llm.discover_via_llm(
+                            legs[0]["from"],
+                            legs[0]["to"],
+                            start_label=req.origin,
+                            end_label=primary_name,
+                            exclude_names=known,
+                        )
+                        corridor = [
+                            corridor_llm.to_attraction(i, primary_name) for i in items
+                        ]
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("corridor LLM fallback skipped: %s", exc)
+            except Exception as exc:  # noqa: BLE001 - discovery is optional
+                logger.warning("corridor discovery skipped: %s", exc)
+                corridor = []
+
         result = {
             **schedule,
             "schema_version": 23,
@@ -244,6 +293,7 @@ def _run(job_id, owner):
             "temples": temples,
             "destinations": temples + candidates,
             "attractions": classifications,
+            "corridor": corridor,
             "origin": origin,
             "routes": matrix,
             "options": options,
@@ -302,6 +352,16 @@ def _run(job_id, owner):
             ],
             "elapsed_seconds": round(time.monotonic() - started, 2),
         }
+        # Plain-language account of how the plan was built, and - when it could
+        # not be finished - the measured numbers behind that and what to change.
+        # Attached after the fact for the same reason corridor discovery is:
+        # explaining must never be able to break plan generation.
+        try:
+            result["explanation"] = explain_module.explain(result)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("explanation skipped: %s", exc)
+            result["explanation"] = None
+
         with LOCK:
             job = get(job_id, owner)
             if job["status"] != "cancelled":

@@ -96,6 +96,10 @@ def clean(job):
 
 @router.post("/jobs", status_code=202)
 def create(body: PlanRequest, principal=Depends(owner)):
+    # NOTE: past dates are already rejected by PlanRequest.coherent()
+    # ("Choose today or a future date."), evaluated in Asia/Kolkata. No extra
+    # guard is needed here; adding one duplicated the rule and broke the
+    # clock-frozen unit fixtures.
     try:
         return clean(jobs.create(body, principal))
     except RuntimeError as exc:

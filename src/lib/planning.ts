@@ -114,6 +114,21 @@ export type PlanResult = {
     distance_from_primary_km?: number;
     visit_minutes?: number;
   }[];
+  /** Stops discovered along the actual driving route (see planning/corridor.py).
+   *  Reference only: no opening hours, so never scheduled as timed stops. */
+  corridor?: {
+    id: string | null;
+    name: string;
+    url: string;
+    classification: string;
+    reason: string;
+    detour_km?: number;
+    corridor_kind?: string;
+    why?: string;
+    source?: string;
+    verification?: string;
+    score?: number;
+  }[];
   selection_rationale?: {
     primary_temple_id: string;
     required_ids: string[];
@@ -142,6 +157,33 @@ export type PlanResult = {
   days: PlanDay[];
   feasible: boolean;
   conflicts: { code: string; details: string[] }[];
+  /** Plain-language account of how the plan was built, or why it could not be.
+   *  Produced by multiagent/app/planning/explain.py from the same evidence the
+   *  solver used, so the numbers here match the timeline. */
+  explanation?: {
+    ok: boolean;
+    summary: string;
+    driving: {
+      origin?: string | null;
+      temple?: string | null;
+      out_km?: number | null;
+      out_minutes?: number | null;
+      back_km?: number | null;
+      back_minutes?: number | null;
+      round_trip_km?: number | null;
+      source?: string | null;
+    };
+    day_budget: {
+      departure: string;
+      finish: string;
+      usable_minutes: number;
+      usable: string;
+    };
+    visits: { planned: number; required: number; missing: string[] };
+    reasons: string[];
+    fixes: { action: string; label: string; changes: Record<string, unknown> }[];
+    timeline: { step: number; what: string; detail: string }[];
+  } | null;
   budget: {
     low: number;
     high: number;

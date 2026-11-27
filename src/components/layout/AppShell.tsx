@@ -11,7 +11,9 @@ import { useT } from "../../lib/i18n"
 const links = [
   { href: "/", labelKey: "nav.home", icon: "⌂" },
   { href: "/plan", labelKey: "nav.plan", icon: "✦" },
-  { href: "/trips", labelKey: "nav.trips", icon: "↗" },
+  // Chat replaces "My trips" in the sidebar, in the same slot so the nav
+  // order stays familiar. The /trips route itself is untouched.
+  { href: "/chat", labelKey: "nav.chat", icon: "◍" },
   { href: "/itineraries", labelKey: "nav.itineraries", icon: "☷" },
   { href: "/conversations", labelKey: "nav.history", icon: "◷" },
 ]
@@ -51,7 +53,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="brand relative z-10"><span className="brand-mark">ॐ</span><span>PilgrimAI</span></div>
       <nav className="nav-list relative z-10" aria-label="Main navigation">
         {links.map(({ href, labelKey, icon }) => {
-          const active = (href === "/itineraries" && pathname.startsWith("/itinerary")) || pathname === href || (href !== "/chat" && pathname.startsWith(`${href}/`))
+          // Exact match, or a child route (/chat/<id> keeps Chat lit), plus
+          // the singular /itinerary/<id> pages belonging to "Itineraries".
+          const active =
+            pathname === href ||
+            pathname.startsWith(`${href}/`) ||
+            (href === "/itineraries" && pathname.startsWith("/itinerary"))
           return <Link key={href} href={href === "/itineraries" && !user ? "/itinerary" : href} onClick={() => setOpen(false)} aria-current={active ? "page" : undefined} className={`nav-link${active ? " active" : ""}`}><span className="nav-icon">{icon}</span>{t(labelKey)}</Link>
         })}
       </nav>

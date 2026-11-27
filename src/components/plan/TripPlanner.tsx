@@ -128,6 +128,23 @@ export default function TripPlanner({
   // ---- form state (preserved fields + new preferences) ----------------
   const [origin, setOrigin] = useState("")
   const [date, setDate] = useState("")
+  /**
+   * Earliest selectable travel date.
+   *
+   * Plans cannot be made for a past day: the temple calendar, opening windows
+   * and route times are all evaluated for the requested date, so yesterday is
+   * never a valid answer. Computed in the browser's local timezone (not UTC) so
+   * a late-evening user in IST does not get today marked as "past" — using
+   * toISOString() here would shift the boundary by the UTC offset.
+   */
+  const today = useMemo(() => {
+    const now = new Date()
+    const y = now.getFullYear()
+    const m = String(now.getMonth() + 1).padStart(2, "0")
+    const d = String(now.getDate()).padStart(2, "0")
+    return `${y}-${m}-${d}`
+  }, [])
+  const dateIsPast = date !== "" && date < today
   const [days, setDays] = useState("1")
   const [budget, setBudget] = useState("mid")
   const [priorities, setPriorities] = useState<string[]>(["darshan"])
@@ -216,6 +233,12 @@ export default function TripPlanner({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!compositionOk || planning) return
+    // Past dates are rejected here as well as by the input's `min`, because
+    // `min` is advisory: a typed value or a restored draft can still be stale.
+    if (dateIsPast || !date) {
+      setPlanError(p("datePast") || "Travel date must be today or later.")
+      return
+    }
     setPlanError("")
     setPlanning(true)
     try {
@@ -708,10 +731,23 @@ export default function TripPlanner({
               <input
                 type="date"
                 value={date}
+                min={today}
                 onChange={(e) => setDate(e.target.value)}
                 className={inputCls}
                 required
+                aria-invalid={dateIsPast || undefined}
+                aria-describedby={dateIsPast ? "date-past-error" : undefined}
               />
+              {dateIsPast && (
+                <span
+                  id="date-past-error"
+                  role="alert"
+                  className="mt-1 block text-xs text-[#c2511f]"
+                >
+                  Travel date cannot be in the past. Please pick today or a later
+                  date.
+                </span>
+              )}
             </label>
             <label className="block">
               <span className={labelRow}>

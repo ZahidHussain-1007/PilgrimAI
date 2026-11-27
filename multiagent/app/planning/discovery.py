@@ -8,9 +8,11 @@ from .contracts import AttractionEvidence, TempleEvidence
 
 def discover(req, required) -> tuple[list[TempleEvidence], list[AttractionEvidence]]:
     from app.api.temple_suggest import CATALOG
+    from app.core.config import settings
 
     required_ids = set(req.temple_ids)
     primary = next(t for t in required if t["id"] == req.primary_temple_id)
+    radius_km = settings.attraction_max_km
     raw_candidates = []
     if req.include_attractions:
         for summary in CATALOG:
@@ -18,7 +20,7 @@ def discover(req, required) -> tuple[list[TempleEvidence], list[AttractionEviden
                 continue
             tm = evidence.catalog([summary["id"]], req.start_date, req.days)[0]
             distance = evidence._distance(primary, tm)
-            if distance > 100:
+            if distance > radius_km:
                 continue
             text = (
                 summary["name"]
@@ -100,6 +102,12 @@ def discover(req, required) -> tuple[list[TempleEvidence], list[AttractionEviden
                     match = t
                     break
             if not match:
+                # A real nearby place from the temple's own curated
+                # `nearby_places` list (e.g. "Ramoji Film City (~8 km)").
+                # It has no coordinates or opening hours, so it can never
+                # become a timed stop — but it must stay visible in the
+                # "Nearby attractions" list, with the distance parsed from
+                # the record when the dataset states one.
                 unresolved.append(
                     {
                         **place,
@@ -108,6 +116,19 @@ def discover(req, required) -> tuple[list[TempleEvidence], list[AttractionEviden
                         "reason": "coordinates_or_hours_missing",
                         "verification": "unconfirmed",
                         "source": parent["id"] + "#nearby_places",
+                        "distance_from_primary_km": _stated_km(place["name"]),
                     }
                 )
     return eligible, raw_candidates + unresolved
+
+
+def _stated_km(text: str) -> float | None:
+    """Pull a distance the dataset already states, e.g. "(~8 km)" -> 8.0.
+
+    Only parses distances written in km; returns None when the record is
+    silent, so the UI shows no number rather than an invented one.
+    """
+    import re
+
+    match = re.search(r"~?\s*(\d+(?:\.\d+)?)\s*km", text, re.I)
+    return round(float(match.group(1)), 1) if match else None
