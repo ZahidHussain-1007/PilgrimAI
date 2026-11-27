@@ -17,3 +17,10 @@ multiagent/.session_fallback.json
 # Planning jobs, signed proxy key and local itinerary snapshots (never commit)
 .planning-runtime/
 shots/
+
+# Built vector index + the embedding model cache (2.2 GB, downloaded on first
+# ingest). Never commit either: the index is rebuilt by the deploy, and the
+# model is fetched fresh. Without this, `git add -A` would queue 2 GB of blobs.
+multiagent/data/qdrant/
+.cache/fastembed/
+data/qdrant/

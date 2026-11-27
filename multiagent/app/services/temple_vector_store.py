@@ -23,7 +23,12 @@ except Exception:  # pragma: no cover - e.g. AppLocker blocks torch DLLs
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-QDRANT_PATH = PROJECT_ROOT / "data" / "qdrant"
+# Index location. Defaults to inside the repo for local dev. On a platform
+# with an ephemeral filesystem, point QDRANT_PATH at a mounted disk so the
+# built index survives a deploy instead of being rebuilt on every restart.
+QDRANT_PATH = Path(
+    os.environ.get("QDRANT_PATH") or (PROJECT_ROOT / "data" / "qdrant")
+)
 
 COLLECTION_NAME = "temple_documents_bge_m3"
 
@@ -180,6 +185,9 @@ class BGEEmbeddings(Embeddings):
     def __init__(self) -> None:
         self._st = None
         self._fastembed = None
+        # overwritten when the fastembed backend initialises; keeps .backend
+        # honest when sentence-transformers wins instead.
+        self.fastembed_model = self.FASTEMBED_MODEL
 
         if SentenceTransformer is not None:
             try:
@@ -194,30 +202,28 @@ class BGEEmbeddings(Embeddings):
 
         from fastembed import TextEmbedding
 
+        # Resolve once, so logs report the model that is really loaded.
+        self.fastembed_model = os.environ.get(
+            "FASTEMBED_EMBEDDING_MODEL", self.FASTEMBED_MODEL
+        )
         self._fastembed = TextEmbedding(
-            model_name=os.environ.get(
-                "FASTEMBED_EMBEDDING_MODEL", self.FASTEMBED_MODEL
-            ),
+            model_name=self.fastembed_model,
             # keep the ~2.2 GB ONNX model outside the repo and outside
             # tmpfs (too small) - survives repo cleans, never git-added
-            cache_dir=str(Path.home() / ".cache" / "fastembed"),
+            cache_dir=os.environ.get(
+                "FASTEMBED_CACHE_DIR",
+                str(Path.home() / ".cache" / "fastembed"),
+            ),
             # ORT thread count: default (cpu_count) allocates big arenas
             # that can OOM small machines; override with FASTEMBED_THREADS
-            threads=max(
-                1,
-                int(
-                    __import__("os").environ.get(
-                        "FASTEMBED_THREADS", "2"
-                    )
-                ),
-            ),
+            threads=max(1, int(os.environ.get("FASTEMBED_THREADS", "2"))),
         )
 
     @property
     def backend(self) -> str:
         if self._st is not None:
             return "sentence-transformers/bge-m3"
-        return f"fastembed/{self.FASTEMBED_MODEL}"
+        return f"fastembed/{self.fastembed_model}"
 
     def _encode(
         self,

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -24,7 +25,14 @@ logger = logging.getLogger(__name__)
 SESSION_PREFIX = "session:"
 
 # Local store (survives restarts, per-machine).
-FALLBACK_FILE = Path(__file__).resolve().parents[2] / ".session_fallback.json"
+# PILGRIM_DATA_DIR moves the file onto a persistent disk on platforms whose
+# filesystem is wiped on every deploy (Render, Fly, Cloud Run...).
+_DATA_DIR = os.environ.get("PILGRIM_DATA_DIR")
+FALLBACK_FILE = (
+    Path(_DATA_DIR) / "session_fallback.json"
+    if _DATA_DIR
+    else Path(__file__).resolve().parents[2] / ".session_fallback.json"
+)
 
 # key -> (epoch_seconds_expiry, payload_json)
 _store: dict[str, tuple[float, str]] = {}

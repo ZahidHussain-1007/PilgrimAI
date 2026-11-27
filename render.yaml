@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: pilgrimai-api
+    runtime: python
+    rootDir: multiagent
+    plan: free
+    buildCommand: pip install -r requirements-free.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: GROQ_API_KEY_1
+        sync: false
+      - key: GROQ_API_KEY_2
+        sync: false
+      - key: PLAN_SERVICE_SECRET
+        generateValue: true
+      - key: APP_ENV
+        value: production
+      - key: PILGRIM_ENV_FILE
+        value: /nonexistent/.env
+      - key: TZ
+        value: Asia/Kolkata

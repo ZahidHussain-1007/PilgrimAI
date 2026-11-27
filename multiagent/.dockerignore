@@ -1,0 +1,23 @@
+# Keep the image small and the disk mount authoritative.
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Never bake secrets into an image layer.
+.env
+.env.*
+!.env.example
+
+# Local runtime state — lives on the Render disk at /data, not in the image.
+data/qdrant/
+data/qdrant/**
+.session_fallback.json
+**/.planning-runtime/
+
+tests/
+conftest.py
+.DS_Store

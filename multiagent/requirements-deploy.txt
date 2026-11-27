@@ -1,0 +1,37 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Deployment requirements for the FastAPI backend on Render.
+#
+# Local dev keeps using requirements.txt (torch + the test stack). This is what
+# the Docker build installs.
+#
+# Deliberately ABSENT, and why:
+#   sentence-transformers  pulls torch>=2.2 (~800 MB), which OOMs a small
+#                          instance *instead of* falling back cleanly. The
+#                          vector store already prefers fastembed when torch
+#                          is not importable, and fastembed emits the same
+#                          1024-dim vectors the collection expects.
+#   transformers, torch    same reason.
+#   pytest                 test-only.
+# ─────────────────────────────────────────────────────────────────────────────
+
+fastapi==0.142.2
+uvicorn[standard]==0.54.0
+pydantic==2.13.4
+pydantic-settings==2.15.0
+python-dotenv==1.2.2
+
+# LLM providers
+groq==1.7.0
+httpx==0.28.1
+typing-extensions==4.16.0
+
+# RAG: ONNX embeddings (CPU, no torch) + vector store
+fastembed>=0.7,<1
+qdrant-client==1.19.1
+langchain-community==0.4.1
+langchain-qdrant==1.1.0
+langchain-text-splitters==1.1.2
+
+# REQUIRED: langchain_community's JSONLoader imports jq lazily. Without it the
+# corpus cannot be loaded and every temple query degrades to keyword search.
+jq==1.12.0
