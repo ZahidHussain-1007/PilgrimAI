@@ -75,7 +75,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         <header className="topbar">
           <button className="menu-toggle" aria-label="Open navigation" aria-expanded={open} onClick={() => setOpen(true)}>☰</button>
           <span className="mobile-brand"><span className="brand-mark">ॐ</span>PilgrimAI</span>
-          <span className="quiet-label hidden md:inline">A quieter way to travel</span>
+          <div className="hidden flex-col items-start justify-center gap-1 md:flex">
+            <div className="text-xl font-semibold italic leading-tight"><i>{t("topbar.tagline")}</i></div>
+            <div className="text-xs font-normal leading-tight">{t("topbar.taglineSource")}</div>
+          </div>
           <div className="topbar-right ml-auto">
             {user ? (
               <div className="flex items-center gap-3">
